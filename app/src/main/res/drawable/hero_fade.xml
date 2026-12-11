@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Fades the picture of the focused title into the background, to the left and to the bottom. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="0"
+                android:centerColor="#990A0B0F"
+                android:endColor="#000A0B0F"
+                android:startColor="#FF0A0B0F" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="270"
+                android:centerColor="#330A0B0F"
+                android:endColor="#FF0A0B0F"
+                android:startColor="#000A0B0F" />
+        </shape>
+    </item>
+</layer-list>
