@@ -46,6 +46,11 @@
                 android:textStyle="bold" />
 
             <TextView
+                android:id="@+id/tab_home"
+                style="@style/Tab"
+                android:text="Accueil" />
+
+            <TextView
                 android:id="@+id/tab_live"
                 style="@style/Tab"
                 android:text="TV en direct" />

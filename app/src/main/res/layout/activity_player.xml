@@ -10,6 +10,126 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
+    <!-- Controls for films and episodes -->
+    <FrameLayout
+        android:id="@+id/controls"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/player_scrim"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="620dp"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|start"
+            android:layout_marginStart="44dp"
+            android:layout_marginTop="34dp"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/ctl_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textColor="#FFFFFF"
+                android:textSize="24sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/ctl_sub"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textColor="@color/text_dim"
+                android:textSize="15sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom"
+            android:orientation="vertical"
+            android:paddingStart="44dp"
+            android:paddingEnd="44dp"
+            android:paddingBottom="30dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/ctl_pos"
+                    android:layout_width="72dp"
+                    android:layout_height="wrap_content"
+                    android:textColor="#FFFFFF"
+                    android:textSize="14sp" />
+
+                <SeekBar
+                    android:id="@+id/ctl_seek"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:focusable="true"
+                    android:max="1000"
+                    android:progressBackgroundTint="#80FFFFFF"
+                    android:progressTint="@color/accent"
+                    android:secondaryProgressTint="#B3FFFFFF"
+                    android:thumbTint="#FFFFFF" />
+
+                <TextView
+                    android:id="@+id/ctl_dur"
+                    android:layout_width="72dp"
+                    android:layout_height="wrap_content"
+                    android:gravity="end"
+                    android:textColor="#FFFFFF"
+                    android:textSize="14sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/btn_play"
+                    style="@style/Btn"
+                    android:text="⏸  Pause" />
+
+                <TextView
+                    android:id="@+id/btn_prev"
+                    style="@style/Btn"
+                    android:text="⏮  Épisode précédent" />
+
+                <TextView
+                    android:id="@+id/btn_next"
+                    style="@style/Btn"
+                    android:text="Épisode suivant  ⏭" />
+
+                <TextView
+                    android:id="@+id/btn_audio"
+                    style="@style/Btn"
+                    android:text="Audio" />
+
+                <TextView
+                    android:id="@+id/btn_subs"
+                    style="@style/Btn"
+                    android:text="Sous-titres" />
+
+                <TextView
+                    android:id="@+id/btn_resize"
+                    style="@style/Btn"
+                    android:text="Image : ajustée" />
+            </LinearLayout>
+        </LinearLayout>
+    </FrameLayout>
+
+    <!-- Channel name, messages and errors -->
     <TextView
         android:id="@+id/overlay"
         android:layout_width="wrap_content"
@@ -18,7 +138,7 @@
         android:layout_margin="36dp"
         android:background="@drawable/overlay_bg"
         android:lineSpacingExtra="4dp"
-        android:maxWidth="560dp"
+        android:maxWidth="600dp"
         android:paddingStart="18dp"
         android:paddingTop="12dp"
         android:paddingEnd="18dp"

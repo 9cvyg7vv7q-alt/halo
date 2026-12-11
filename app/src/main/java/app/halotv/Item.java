@@ -26,6 +26,8 @@ final class Item {
     String seriesName = "";
     int season;
     int episode;
+    /** When the server added it (seconds since 1970), 0 when unknown. */
+    long added;
 
     /** Filled only for "continue watching" entries. */
     long resumePos;
@@ -62,6 +64,7 @@ final class Item {
             o.put("sn", seriesName);
             o.put("s", season);
             o.put("ep", episode);
+            o.put("a", added);
         } catch (JSONException ignored) {
             // Only thrown for invalid numbers, which we never put.
         }
@@ -86,6 +89,7 @@ final class Item {
         it.seriesName = o.optString("sn", "");
         it.season = o.optInt("s", 0);
         it.episode = o.optInt("ep", 0);
+        it.added = o.optLong("a", 0);
         return it;
     }
 

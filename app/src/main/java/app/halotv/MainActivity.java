@@ -13,24 +13,28 @@ import android.widget.TextView;
 import androidx.recyclerview.widget.RecyclerView;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
-/** Home screen: tabs on top, the focused title in large, shelves of cards below. */
+/** Main screen: tabs on top, the focused title in large, shelves of cards below. */
 public class MainActivity extends Activity implements CardsAdapter.Listener, RowsAdapter.Loader {
-    // The first three match Item.LIVE, Item.VOD and Item.SERIES.
-    private static final int TAB_LIVE = 0;
-    private static final int TAB_VOD = 1;
-    private static final int TAB_SERIES = 2;
-    private static final int TAB_LIST = 3;
-    private static final int TAB_SEARCH = 4;
-    private static final int TAB_SETTINGS = 5;
+    private static final int TAB_HOME = 0;
+    // TAB_LIVE..TAB_SERIES minus one give Item.LIVE, Item.VOD and Item.SERIES.
+    private static final int TAB_LIVE = 1;
+    private static final int TAB_VOD = 2;
+    private static final int TAB_SERIES = 3;
+    private static final int TAB_LIST = 4;
+    private static final int TAB_SEARCH = 5;
+    private static final int TAB_SETTINGS = 6;
 
-    private static final String[] SECTION_NAMES = {"TV en direct", "Films", "Séries", "Ma liste"};
+    private static final String[] SECTION_NAMES = {"Accueil", "TV en direct", "Films", "Séries", "Ma liste"};
     private static final String HINT = "Flèches pour parcourir   •   OK pour ouvrir   •   "
             + "Appui long sur OK pour ajouter à Ma liste";
 
-    private final TextView[] tabs = new TextView[6];
+    private final TextView[] tabs = new TextView[7];
     private final LruCache<String, XtreamApi.Info> infoCache = new LruCache<>(150);
+    private final List<Row> feedRows = new ArrayList<>();
     private final Runnable heroTask = new Runnable() {
         @Override
         public void run() {
@@ -47,10 +51,14 @@ public class MainActivity extends Activity implements CardsAdapter.Listener, Row
     private ImageView backdrop;
     private View progress;
 
-    private int current = TAB_LIVE;
+    private int current = TAB_HOME;
     private int generation;
     private Row resumeRow;
+    private Row recentRow;
+    private Row listRow;
     private String favStamp = "";
+    private boolean hide4k;
+    private boolean feedLoading;
     private Item heroItem;
     private long lastBack;
     private boolean firstResume = true;
@@ -72,8 +80,8 @@ public class MainActivity extends Activity implements CardsAdapter.Listener, Row
         backdrop = findViewById(R.id.backdrop);
         progress = findViewById(R.id.progress);
 
-        int[] ids = {R.id.tab_live, R.id.tab_vod, R.id.tab_series, R.id.tab_list, R.id.tab_search,
-                R.id.tab_settings};
+        int[] ids = {R.id.tab_home, R.id.tab_live, R.id.tab_vod, R.id.tab_series, R.id.tab_list,
+                R.id.tab_search, R.id.tab_settings};
         for (int i = 0; i < ids.length; i++) {
             final int tab = i;
             tabs[i] = findViewById(ids[i]);
@@ -98,7 +106,7 @@ public class MainActivity extends Activity implements CardsAdapter.Listener, Row
         rowsView.setAdapter(adapter);
 
         int start = App.store().lastTab();
-        if (start < TAB_LIVE || start > TAB_LIST) start = TAB_LIVE;
+        if (start < TAB_HOME || start > TAB_LIST) start = TAB_HOME;
         select(start);
         tabs[start].requestFocus();
     }
@@ -146,16 +154,27 @@ public class MainActivity extends Activity implements CardsAdapter.Listener, Row
 
     private void loadSection() {
         final int gen = ++generation;
-        final int type = current;
+        final Store store = App.store();
         resumeRow = null;
+        recentRow = null;
+        listRow = null;
+        feedRows.clear();
+        favStamp = store.favoritesStamp();
+        hide4k = store.hide4k();
         adapter.setRows(new ArrayList<Row>());
+        heroItem = null;
         showHero(null);
         status.setVisibility(View.GONE);
+        progress.setVisibility(View.GONE);
 
+        if (current == TAB_HOME) {
+            adapter.setRows(homeRows());
+            if (!store.feed().isEmpty() && HomeFeed.stale()) requestFeed();
+            feature();
+            return;
+        }
         if (current == TAB_LIST) {
-            progress.setVisibility(View.GONE);
-            favStamp = App.store().favoritesStamp();
-            List<Row> rows = localRows();
+            List<Row> rows = listRows();
             adapter.setRows(rows);
             if (rows.isEmpty()) {
                 showStatus("Ta liste est vide.\nFais un appui long sur OK sur une chaîne, un film "
@@ -164,6 +183,7 @@ public class MainActivity extends Activity implements CardsAdapter.Listener, Row
             return;
         }
 
+        final int type = current - 1;
         progress.setVisibility(View.VISIBLE);
         App.async(new App.Job<List<Category>>() {
             @Override
@@ -181,25 +201,69 @@ public class MainActivity extends Activity implements CardsAdapter.Listener, Row
                     return;
                 }
                 List<Row> rows = new ArrayList<>();
-                if (type != Item.LIVE) {
-                    List<Item> started = App.store().continueWatching(type);
+                if (type == Item.LIVE) {
+                    List<Item> recent = store.recentChannels();
+                    if (!recent.isEmpty()) {
+                        recentRow = Row.ready("Chaînes récentes", Item.LIVE, recent);
+                        rows.add(recentRow);
+                    }
+                } else {
+                    List<Item> started = store.continueWatching(type);
                     if (!started.isEmpty()) {
                         resumeRow = Row.ready("Reprendre la lecture", type, started);
                         rows.add(resumeRow);
                     }
                 }
-                List<Item> favs = App.store().favorites(type);
+                List<Item> favs = store.favorites(type);
                 if (!favs.isEmpty()) {
                     rows.add(Row.ready(type == Item.LIVE ? "Chaînes favorites" : "Ma liste", type, favs));
                 }
                 if (cats.isEmpty()) rows.add(new Row("Tout le catalogue", type, null));
-                for (Category c : cats) rows.add(new Row(c.name, type, c.id));
+                for (Category c : cats) {
+                    if (hide4k && Catalog.is4k(c.name)) continue;
+                    rows.add(new Row(c.name, type, c.id));
+                }
                 adapter.setRows(rows);
             }
         });
     }
 
-    private List<Row> localRows() {
+    /** Home: what is stored on the device first, then the shelves computed from the catalogue. */
+    private List<Row> homeRows() {
+        Store store = App.store();
+        List<Row> rows = new ArrayList<>();
+        List<Item> started = store.continueWatching(-1);
+        if (!started.isEmpty()) {
+            resumeRow = Row.ready("Reprendre la lecture", Item.VOD, started);
+            rows.add(resumeRow);
+        }
+        List<Item> mine = myList();
+        if (!mine.isEmpty()) {
+            listRow = Row.ready("Ma liste", Item.VOD, mine);
+            rows.add(listRow);
+        }
+        List<Item> recent = store.recentChannels();
+        if (!recent.isEmpty()) {
+            recentRow = Row.ready("Chaînes récentes", Item.LIVE, recent);
+            rows.add(recentRow);
+        }
+        List<Item> channels = store.favorites(Item.LIVE);
+        if (!channels.isEmpty()) rows.add(Row.ready("Chaînes favorites", Item.LIVE, channels));
+
+        Map<String, List<Item>> stored = HomeFeed.cached();
+        for (int i = 0; i < HomeFeed.KEYS.length; i++) {
+            List<Item> list = stored.get(HomeFeed.KEYS[i]);
+            Row row = list != null && !list.isEmpty()
+                    ? Row.ready(HomeFeed.TITLES[i], HomeFeed.TYPES[i], list)
+                    : new Row(HomeFeed.TITLES[i], HomeFeed.TYPES[i], null);
+            row.feedKey = HomeFeed.KEYS[i];
+            feedRows.add(row);
+            rows.add(row);
+        }
+        return rows;
+    }
+
+    private List<Row> listRows() {
         List<Row> rows = new ArrayList<>();
         Store store = App.store();
         List<Item> started = store.continueWatching(-1);
@@ -216,22 +280,83 @@ public class MainActivity extends Activity implements CardsAdapter.Listener, Row
         return rows;
     }
 
+    private static List<Item> myList() {
+        List<Item> mine = new ArrayList<>(App.store().favorites(Item.VOD));
+        mine.addAll(App.store().favorites(Item.SERIES));
+        return mine;
+    }
+
+    /** Downloads the catalogue in the background and fills the home shelves that depend on it. */
+    private void requestFeed() {
+        if (feedLoading) return;
+        feedLoading = true;
+        App.async(new App.Job<Map<String, List<Item>>>() {
+            @Override
+            public Map<String, List<Item>> run() throws Exception {
+                return HomeFeed.refresh();
+            }
+        }, new App.Done<Map<String, List<Item>>>() {
+            @Override
+            public void done(Map<String, List<Item>> lists, Exception error) {
+                feedLoading = false;
+                if (isDestroyed() || current != TAB_HOME) return;
+                for (Row row : feedRows) {
+                    List<Item> list = lists == null ? null : lists.get(row.feedKey);
+                    if (list != null) {
+                        row.items = list;
+                        row.state = Row.READY;
+                    } else if (row.items == null) {
+                        row.state = Row.ERROR;
+                    }
+                    adapter.rowChanged(row);
+                }
+                feature();
+            }
+        });
+    }
+
+    /** With nothing focused yet, puts a title forward on the home screen, like a billboard. */
+    private void feature() {
+        if (current != TAB_HOME || heroItem != null) return;
+        Item pick = null;
+        if (resumeRow != null && !resumeRow.items.isEmpty()) {
+            pick = resumeRow.items.get(0);
+        } else {
+            for (Row row : feedRows) {
+                if (row.items != null && !row.items.isEmpty()) {
+                    pick = row.items.get(0);
+                    break;
+                }
+            }
+        }
+        if (pick != null) showHero(pick);
+    }
+
     /** After coming back from another screen: refresh what is stored on the device, in place when possible. */
     private void refreshLocalRows() {
         Store store = App.store();
-        List<Item> started = store.continueWatching(current == TAB_LIST ? -1 : current);
-        if (current == TAB_LIST) {
-            boolean shelvesChanged = !store.favoritesStamp().equals(favStamp)
-                    || (resumeRow == null) != started.isEmpty();
-            if (shelvesChanged) {
-                loadSection();
-                tabs[TAB_LIST].requestFocus();
-                return;
-            }
+        boolean showsResume = current != TAB_LIVE;
+        boolean showsRecent = current == TAB_HOME || current == TAB_LIVE;
+        int scope = current == TAB_VOD ? Item.VOD : current == TAB_SERIES ? Item.SERIES : -1;
+        List<Item> started = showsResume ? store.continueWatching(scope) : Collections.<Item>emptyList();
+        List<Item> recent = showsRecent ? store.recentChannels() : Collections.<Item>emptyList();
+
+        boolean rebuild = store.hide4k() != hide4k
+                || (showsResume && (resumeRow == null) != started.isEmpty())
+                || (showsRecent && (recentRow == null) != recent.isEmpty())
+                || ((current == TAB_HOME || current == TAB_LIST) && !store.favoritesStamp().equals(favStamp));
+        if (rebuild) {
+            loadSection();
+            tabs[current].requestFocus();
+            return;
         }
         if (resumeRow != null) {
             resumeRow.items = started;
             adapter.rowChanged(resumeRow);
+        }
+        if (recentRow != null) {
+            recentRow.items = recent;
+            adapter.rowChanged(recentRow);
         }
     }
 
@@ -251,12 +376,16 @@ public class MainActivity extends Activity implements CardsAdapter.Listener, Row
 
     @Override
     public void load(final Row row) {
-        final int gen = generation;
         row.state = Row.LOADING;
+        if (row.feedKey != null) {
+            requestFeed();
+            return;
+        }
+        final int gen = generation;
         App.async(new App.Job<List<Item>>() {
             @Override
             public List<Item> run() throws Exception {
-                return App.api().items(row.type, row.categoryId, false);
+                return Catalog.visible(App.api().items(row.type, row.categoryId, false));
             }
         }, new App.Done<List<Item>>() {
             @Override
@@ -295,17 +424,23 @@ public class MainActivity extends Activity implements CardsAdapter.Listener, Row
 
     @Override
     public boolean onCardLongClick(Row row, Item item) {
+        Store store = App.store();
         if (row == resumeRow) {
-            App.store().clearResume(item);
+            store.clearResume(item);
             Ui.toast(this, "Retiré de la reprise");
             refreshLocalRows();
             return true;
         }
-        boolean added = App.store().toggleFavorite(item);
+        if (item.type == Item.EPISODE) return true;
+        boolean added = store.toggleFavorite(item);
         Ui.toast(this, added ? "Ajouté à Ma liste" : "Retiré de Ma liste");
+        favStamp = store.favoritesStamp();
         if (current == TAB_LIST) {
             loadSection();
             tabs[TAB_LIST].requestFocus();
+        } else if (listRow != null && item.type != Item.LIVE) {
+            listRow.items = myList();
+            adapter.rowChanged(listRow);
         }
         return true;
     }

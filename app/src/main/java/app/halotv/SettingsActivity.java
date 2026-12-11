@@ -17,6 +17,8 @@ import java.util.Locale;
 public class SettingsActivity extends Activity {
     private TextView account;
     private TextView format;
+    private TextView uhd;
+    private TextView audio;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -24,6 +26,8 @@ public class SettingsActivity extends Activity {
         setContentView(R.layout.activity_settings);
         account = findViewById(R.id.account);
         format = findViewById(R.id.format);
+        uhd = findViewById(R.id.uhd);
+        audio = findViewById(R.id.audio);
         TextView history = findViewById(R.id.history);
         TextView logout = findViewById(R.id.logout);
         TextView version = findViewById(R.id.version);
@@ -39,11 +43,27 @@ public class SettingsActivity extends Activity {
                 showFormat();
             }
         });
+        uhd.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                store.setHide4k(!store.hide4k());
+                // The home shelves were computed with the previous choice.
+                store.clearFeed();
+                showOptions();
+            }
+        });
+        audio.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                store.setSoftwareAudio(!store.softwareAudio());
+                showOptions();
+            }
+        });
         history.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 store.clearHistory();
-                Ui.toast(SettingsActivity.this, "Historique de lecture effacé");
+                Ui.toast(SettingsActivity.this, "Reprises, épisodes vus et chaînes récentes effacés");
             }
         });
         logout.setOnClickListener(new View.OnClickListener() {
@@ -58,6 +78,7 @@ public class SettingsActivity extends Activity {
             }
         });
         showFormat();
+        showOptions();
         format.requestFocus();
 
         try {
@@ -99,6 +120,14 @@ public class SettingsActivity extends Activity {
     private void showFormat() {
         boolean ts = "ts".equals(App.store().liveFormat());
         format.setText("Flux TV en direct : " + (ts ? "TS (par défaut)" : "HLS (m3u8)"));
+    }
+
+    private void showOptions() {
+        Store store = App.store();
+        uhd.setText("Contenus 4K : " + (store.hide4k() ? "masqués" : "affichés")
+                + (Catalog.deviceDecodes4k() ? "" : "  (cet appareil ne décode pas la 4K)"));
+        audio.setText("Décodage du son : " + (store.softwareAudio()
+                ? "logiciel pour tout (à essayer si un film reste muet)" : "automatique"));
     }
 
     private static String expiry(JSONObject info) {

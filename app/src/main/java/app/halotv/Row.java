@@ -19,6 +19,8 @@ final class Row {
     int state = IDLE;
     /** Horizontal scroll position, kept while the row is off screen. */
     Parcelable scroll;
+    /** Set for home shelves computed from the whole catalogue (see HomeFeed). */
+    String feedKey;
 
     Row(String title, int type, String categoryId) {
         this.title = title;

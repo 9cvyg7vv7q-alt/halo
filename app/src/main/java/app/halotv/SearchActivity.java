@@ -30,6 +30,7 @@ public class SearchActivity extends Activity implements CardsAdapter.Listener, R
     private TextView status;
     private RecyclerView rowsView;
     private RowsAdapter adapter;
+    private List<Item> catalog;
     private boolean loading;
 
     @Override
@@ -86,7 +87,7 @@ public class SearchActivity extends Activity implements CardsAdapter.Listener, R
             status.setText("Tape au moins 2 lettres.");
             return;
         }
-        if (App.catalog != null) {
+        if (catalog != null) {
             filter(query);
             return;
         }
@@ -107,32 +108,33 @@ public class SearchActivity extends Activity implements CardsAdapter.Listener, R
                     status.setText("Chargement impossible : " + Ui.msg(error) + ".");
                     return;
                 }
-                App.catalog = all;
+                catalog = all;
                 search();
             }
         });
     }
 
+    /** Channels, films and series in one list, without the 4K titles when they are hidden. */
     private static List<Item> loadCatalog() throws Exception {
         List<Item> all = new ArrayList<>();
         Exception last = null;
         int loaded = 0;
         for (int type = Item.LIVE; type <= Item.SERIES; type++) {
             try {
-                all.addAll(App.api().items(type, null, true));
+                all.addAll(Catalog.visible(Catalog.all(type)));
                 loaded++;
             } catch (Exception e) {
                 last = e;
             }
         }
         if (loaded == 0 && last != null) throw last;
-        for (Item it : all) it.norm = normalize(it.name);
+        for (Item it : all) {
+            if (it.norm == null) it.norm = normalize(it.name);
+        }
         return all;
     }
 
     private void filter(String query) {
-        List<Item> catalog = App.catalog;
-        if (catalog == null) return;
         String[] words = query.split("\\s+");
         List<Item> live = new ArrayList<>();
         List<Item> films = new ArrayList<>();

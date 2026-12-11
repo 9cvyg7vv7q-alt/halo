@@ -24,8 +24,6 @@ public class App extends Application {
     /** What the player should play; handed over in memory because lists can be long. */
     static List<Item> playlist;
     static int playlistIndex;
-    /** Whole catalogue, loaded by the first search. */
-    static List<Item> catalog;
 
     private final ExecutorService io = Executors.newFixedThreadPool(4);
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -54,8 +52,8 @@ public class App extends Application {
     /** Call after the account changed. */
     static synchronized void reset() {
         self.api = null;
-        catalog = null;
         playlist = null;
+        Catalog.clear();
     }
 
     static Handler main() {

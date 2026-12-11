@@ -173,6 +173,10 @@ final class XtreamApi {
                         case "backdrop_path":
                             it.backdrop = firstString(r);
                             break;
+                        case "added":
+                        case "last_modified":
+                            it.added = toLong(str(r));
+                            break;
                         default:
                             r.skipValue();
                     }
@@ -287,6 +291,7 @@ final class XtreamApi {
                 String image = s(info, "movie_image");
                 if (!image.isEmpty()) it.backdrop = image;
             }
+            if (it.backdrop.isEmpty()) it.backdrop = series.icon;
             if (!it.id.isEmpty()) season.episodes.add(it);
         }
         if (season.episodes.isEmpty()) return;
@@ -314,6 +319,14 @@ final class XtreamApi {
             return (int) Double.parseDouble(v.trim());
         } catch (NumberFormatException e) {
             return fallback;
+        }
+    }
+
+    private static long toLong(String v) {
+        try {
+            return (long) Double.parseDouble(v.trim());
+        } catch (NumberFormatException e) {
+            return 0;
         }
     }
 

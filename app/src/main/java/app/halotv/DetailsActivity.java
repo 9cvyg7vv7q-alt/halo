@@ -9,6 +9,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 
 import androidx.recyclerview.widget.LinearLayoutManager;
@@ -16,10 +17,15 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
-/** Page of a film (play, resume, add to list) or of a series (seasons and episodes). */
-public class DetailsActivity extends Activity {
+/**
+ * Page of a film (play, resume, add to list, more from the same category) or of a series
+ * (continue where you stopped, seasons, episodes with picture and summary).
+ */
+public class DetailsActivity extends Activity implements CardsAdapter.Listener {
     private Item item;
     private XtreamApi.Info info;
     private boolean series;
@@ -30,13 +36,21 @@ public class DetailsActivity extends Activity {
     private TextView play;
     private TextView resume;
     private TextView fav;
-    private TextView external;
     private TextView status;
     private ImageView poster;
     private ImageView backdrop;
+
+    // Series
     private LinearLayout seasons;
     private EpisodesAdapter episodesAdapter;
     private int seasonIndex = -1;
+    private Item current;
+    private Set<String> seen = new HashSet<>();
+
+    // Films
+    private TextView similarTitle;
+    private RecyclerView similar;
+    private CardsAdapter similarAdapter;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -56,11 +70,13 @@ public class DetailsActivity extends Activity {
         play = findViewById(R.id.play);
         resume = findViewById(R.id.resume);
         fav = findViewById(R.id.fav);
-        external = findViewById(R.id.external);
         status = findViewById(R.id.status);
         poster = findViewById(R.id.poster);
         backdrop = findViewById(R.id.backdrop);
         seasons = findViewById(R.id.seasons);
+        similarTitle = findViewById(R.id.similar_title);
+        similar = findViewById(R.id.similar);
+        TextView external = findViewById(R.id.external);
         View seasonsScroll = findViewById(R.id.seasons_scroll);
         RecyclerView episodes = findViewById(R.id.episodes);
 
@@ -70,17 +86,14 @@ public class DetailsActivity extends Activity {
         Img.load(poster, item.icon);
         Img.load(backdrop, item.backdrop);
 
-        play.setVisibility(series ? View.GONE : View.VISIBLE);
         external.setVisibility(series ? View.GONE : View.VISIBLE);
-        resume.setVisibility(View.GONE);
         seasonsScroll.setVisibility(series ? View.VISIBLE : View.GONE);
         episodes.setVisibility(series ? View.VISIBLE : View.GONE);
-        if (series) plot.setMaxLines(3);
 
         play.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                Nav.play(DetailsActivity.this, Collections.singletonList(item), 0, false);
+                playMain();
             }
         });
         resume.setOnClickListener(new View.OnClickListener() {
@@ -105,14 +118,25 @@ public class DetailsActivity extends Activity {
         updateFav();
 
         if (series) {
+            // A smaller poster leaves room for the episodes.
+            ViewGroup.LayoutParams lp = poster.getLayoutParams();
+            lp.width = Ui.dp(this, 110);
+            lp.height = Ui.dp(this, 165);
+            poster.setLayoutParams(lp);
+            title.setMaxLines(1);
+            plot.setMaxLines(3);
             episodes.setLayoutManager(new LinearLayoutManager(this));
             episodes.setItemAnimator(null);
             episodesAdapter = new EpisodesAdapter();
             episodes.setAdapter(episodesAdapter);
-            fav.requestFocus();
         } else {
-            play.requestFocus();
+            similar.setLayoutManager(new LinearLayoutManager(this, RecyclerView.HORIZONTAL, false));
+            similar.setItemAnimator(null);
+            similarAdapter = new CardsAdapter(this);
+            similar.setAdapter(similarAdapter);
+            loadSimilar();
         }
+        play.requestFocus();
         load();
     }
 
@@ -120,20 +144,52 @@ public class DetailsActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (item == null) return;
-        if (!series) {
-            long pos = App.store().resumePos(item);
-            resume.setVisibility(pos > 0 ? View.VISIBLE : View.GONE);
-            resume.setText("Reprendre à " + Ui.time(pos));
+        Store store = App.store();
+        if (series) {
+            seen = store.seenKeys();
+            current = store.resumeForSeries(item.id);
+            if (episodesAdapter != null) episodesAdapter.notifyDataSetChanged();
         }
-        if (episodesAdapter != null) episodesAdapter.notifyDataSetChanged();
+        updatePlay();
     }
 
     private void updateFav() {
         fav.setText(App.store().isFavorite(item) ? "✓  Dans ma liste" : "+  Ma liste");
     }
 
+    private void updatePlay() {
+        if (series) {
+            resume.setVisibility(View.GONE);
+            if (current == null) {
+                play.setText("▶  Lecture");
+            } else {
+                play.setText("▶  " + (current.resumePos > 0 ? "Reprendre" : "Lire")
+                        + " S" + current.season + " E" + current.episode);
+            }
+            return;
+        }
+        long pos = App.store().resumePos(item);
+        play.setText(pos > 0 ? "▶  Lire du début" : "▶  Lecture");
+        resume.setVisibility(pos > 0 ? View.VISIBLE : View.GONE);
+        resume.setText("Reprendre à " + Ui.time(pos));
+    }
+
+    private void playMain() {
+        if (!series) {
+            Nav.play(this, Collections.singletonList(item), 0, false);
+            return;
+        }
+        List<Item> all = allEpisodes();
+        if (all.isEmpty()) {
+            if (current != null) Nav.play(this, Collections.singletonList(current), 0, true);
+            else Ui.toast(this, "Chargement des épisodes…");
+            return;
+        }
+        Nav.play(this, all, current == null ? 0 : Math.max(0, indexOf(all, current)), true);
+    }
+
     private void load() {
-        status.setText("Chargement…");
+        if (series) showStatus("Chargement des épisodes…");
         App.async(new App.Job<XtreamApi.Info>() {
             @Override
             public XtreamApi.Info run() throws Exception {
@@ -143,15 +199,20 @@ public class DetailsActivity extends Activity {
             @Override
             public void done(XtreamApi.Info result, Exception error) {
                 if (isDestroyed()) return;
+                status.setVisibility(View.GONE);
                 if (error != null) {
-                    status.setText(series ? "Impossible de charger les épisodes : " + Ui.msg(error) + "." : "");
+                    if (series) showStatus("Impossible de charger les épisodes : " + Ui.msg(error) + ".");
                     return;
                 }
-                status.setText("");
                 info = result;
                 apply();
             }
         });
+    }
+
+    private void showStatus(String text) {
+        status.setText(text);
+        status.setVisibility(View.VISIBLE);
     }
 
     private void apply() {
@@ -174,16 +235,34 @@ public class DetailsActivity extends Activity {
 
     // ---- series --------------------------------------------------------
 
+    private List<Item> allEpisodes() {
+        List<Item> all = new ArrayList<>();
+        if (info != null) {
+            for (XtreamApi.Season s : info.seasons) all.addAll(s.episodes);
+        }
+        return all;
+    }
+
+    private static int indexOf(List<Item> list, Item episode) {
+        for (int i = 0; i < list.size(); i++) {
+            if (list.get(i).id.equals(episode.id)) return i;
+        }
+        return -1;
+    }
+
     private void buildSeasons() {
         seasons.removeAllViews();
         if (info.seasons.isEmpty()) {
-            status.setText("Aucun épisode disponible.");
+            showStatus("Aucun épisode disponible.");
             return;
         }
+        int start = 0;
         for (int i = 0; i < info.seasons.size(); i++) {
             final int index = i;
+            XtreamApi.Season season = info.seasons.get(i);
+            if (current != null && indexOf(season.episodes, current) >= 0) start = i;
             TextView chip = (TextView) getLayoutInflater().inflate(R.layout.chip, seasons, false);
-            chip.setText("Saison " + info.seasons.get(i).number);
+            chip.setText("Saison " + season.number);
             chip.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
@@ -198,7 +277,7 @@ public class DetailsActivity extends Activity {
             });
             seasons.addView(chip);
         }
-        selectSeason(0);
+        selectSeason(start);
     }
 
     private void selectSeason(int index) {
@@ -209,17 +288,6 @@ public class DetailsActivity extends Activity {
                     getColor(i == index ? R.color.accent : R.color.text_dim));
         }
         episodesAdapter.set(info.seasons.get(index).episodes);
-    }
-
-    private void openExternal() {
-        Intent i = new Intent(Intent.ACTION_VIEW);
-        i.setDataAndType(Uri.parse(App.api().streamUrl(item, App.store().liveFormat())), "video/*");
-        i.putExtra("title", item.name);
-        try {
-            startActivity(i);
-        } catch (ActivityNotFoundException e) {
-            Ui.toast(this, "Aucun lecteur externe installé (VLC par exemple)");
-        }
     }
 
     private final class EpisodesAdapter extends RecyclerView.Adapter<EpisodeHolder> {
@@ -242,7 +310,9 @@ public class DetailsActivity extends Activity {
                 @Override
                 public void onClick(View v) {
                     int p = h.getBindingAdapterPosition();
-                    if (p != RecyclerView.NO_POSITION) Nav.play(DetailsActivity.this, list, p, true);
+                    if (p == RecyclerView.NO_POSITION) return;
+                    List<Item> all = allEpisodes();
+                    Nav.play(DetailsActivity.this, all, Math.max(0, indexOf(all, list.get(p))), true);
                 }
             });
             return h;
@@ -251,23 +321,99 @@ public class DetailsActivity extends Activity {
         @Override
         public void onBindViewHolder(EpisodeHolder h, int position) {
             Item e = list.get(position);
+            boolean isCurrent = current != null && current.id.equals(e.id);
             h.title.setText(e.episode + ".  " + (e.name.isEmpty() ? "Épisode " + e.episode : e.name));
-            String sub = e.sub;
-            long pos = App.store().resumePos(e);
-            if (pos > 0) sub = (sub.isEmpty() ? "" : sub + "   •   ") + "Reprise à " + Ui.time(pos);
-            h.sub.setText(sub);
-            h.sub.setVisibility(sub.isEmpty() ? View.GONE : View.VISIBLE);
+            Img.load(h.image, e.backdrop);
+
+            List<String> parts = new ArrayList<>();
+            if (!e.sub.isEmpty()) parts.add(e.sub);
+            if (isCurrent && current.resumePos > 0) parts.add("Reprise à " + Ui.time(current.resumePos));
+            else if (isCurrent) parts.add("À suivre");
+            else if (seen.contains(e.key())) parts.add("✓ Vu");
+            h.sub.setText(android.text.TextUtils.join("   •   ", parts));
+            h.sub.setVisibility(parts.isEmpty() ? View.GONE : View.VISIBLE);
+
+            h.plot.setText(e.plot);
+            h.plot.setVisibility(e.plot.isEmpty() ? View.GONE : View.VISIBLE);
+
+            if (isCurrent && current.duration > 0 && current.resumePos > 0) {
+                h.progress.setVisibility(View.VISIBLE);
+                h.progress.setProgress((int) (current.resumePos * 1000 / current.duration));
+            } else {
+                h.progress.setVisibility(View.GONE);
+            }
         }
     }
 
     private static final class EpisodeHolder extends RecyclerView.ViewHolder {
+        final ImageView image;
+        final ProgressBar progress;
         final TextView title;
         final TextView sub;
+        final TextView plot;
 
         EpisodeHolder(View v) {
             super(v);
+            image = v.findViewById(R.id.episode_image);
+            progress = v.findViewById(R.id.episode_progress);
             title = v.findViewById(R.id.episode_title);
             sub = v.findViewById(R.id.episode_sub);
+            plot = v.findViewById(R.id.episode_plot);
+        }
+    }
+
+    // ---- films ---------------------------------------------------------
+
+    private void loadSimilar() {
+        if (item.categoryId.isEmpty()) return;
+        final Row row = new Row("", Item.VOD, item.categoryId);
+        App.async(new App.Job<List<Item>>() {
+            @Override
+            public List<Item> run() throws Exception {
+                List<Item> out = new ArrayList<>();
+                for (Item it : Catalog.visible(App.api().items(Item.VOD, item.categoryId, false))) {
+                    if (!it.id.equals(item.id)) out.add(it);
+                }
+                return out;
+            }
+        }, new App.Done<List<Item>>() {
+            @Override
+            public void done(List<Item> items, Exception error) {
+                if (isDestroyed() || items == null || items.isEmpty()) return;
+                row.items = items;
+                row.state = Row.READY;
+                similarAdapter.setRow(row);
+                similarTitle.setVisibility(View.VISIBLE);
+                similar.setVisibility(View.VISIBLE);
+            }
+        });
+    }
+
+    @Override
+    public void onCardFocus(Row row, Item card, int position, RecyclerView list) {
+        if (list != null) Ui.snapToStart(list, position);
+    }
+
+    @Override
+    public void onCardClick(Row row, Item card, int position) {
+        if (card != null) Nav.open(this, row, card, position);
+    }
+
+    @Override
+    public boolean onCardLongClick(Row row, Item card) {
+        boolean added = App.store().toggleFavorite(card);
+        Ui.toast(this, added ? "Ajouté à Ma liste" : "Retiré de Ma liste");
+        return true;
+    }
+
+    private void openExternal() {
+        Intent i = new Intent(Intent.ACTION_VIEW);
+        i.setDataAndType(Uri.parse(App.api().streamUrl(item, App.store().liveFormat())), "video/*");
+        i.putExtra("title", item.name);
+        try {
+            startActivity(i);
+        } catch (ActivityNotFoundException e) {
+            Ui.toast(this, "Aucun lecteur externe installé (VLC par exemple)");
         }
     }
 }
