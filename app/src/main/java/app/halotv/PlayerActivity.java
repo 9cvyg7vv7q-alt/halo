@@ -137,6 +137,16 @@ public class PlayerActivity extends Activity {
         view.setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING);
         view.setKeepScreenOn(true);
 
+        // With a mouse-style remote or a touch screen: a click on the picture shows or hides the controls.
+        view.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (player == null || item == null || failed) return;
+                if (item.type == Item.LIVE) announce();
+                else if (controls.getVisibility() == View.VISIBLE) hideControlsNow();
+                else showControls(btnPlay);
+            }
+        });
         btnPlay.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
