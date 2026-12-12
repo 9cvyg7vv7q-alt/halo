@@ -7,6 +7,7 @@ import android.content.DialogInterface;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
@@ -60,7 +61,8 @@ public class DetailsActivity extends Activity implements CardsAdapter.Listener {
     private long filmDur;
 
     // Series
-    private LinearLayout seasons;
+    private SeasonRow seasons;
+    private RecyclerView episodes;
     private EpisodesAdapter episodesAdapter;
     private int seasonIndex = -1;
     private Set<String> seen = new HashSet<>();
@@ -97,11 +99,12 @@ public class DetailsActivity extends Activity implements CardsAdapter.Listener {
         similar = findViewById(R.id.similar);
         TextView external = findViewById(R.id.external);
         View seasonsScroll = findViewById(R.id.seasons_scroll);
-        RecyclerView episodes = findViewById(R.id.episodes);
+        View episodesFrame = findViewById(R.id.episodes_frame);
+        episodes = findViewById(R.id.episodes);
 
         external.setVisibility(series ? View.GONE : View.VISIBLE);
         seasonsScroll.setVisibility(series ? View.VISIBLE : View.GONE);
-        episodes.setVisibility(series ? View.VISIBLE : View.GONE);
+        episodesFrame.setVisibility(series ? View.VISIBLE : View.GONE);
 
         play.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -426,6 +429,7 @@ public class DetailsActivity extends Activity implements CardsAdapter.Listener {
         updateVersion();
         if (series) {
             seasons.removeAllViews();
+            seasons.selected = -1;
             episodesAdapter.set(new ArrayList<Item>());
         }
         refreshResume();
@@ -475,30 +479,16 @@ public class DetailsActivity extends Activity implements CardsAdapter.Listener {
         selectSeason(start);
     }
 
-    /**
-     * Coming down from the buttons or up from the episodes, the focus lands on the season
-     * already shown, whatever chip is closest. Left and right among the chips change season.
-     */
+    /** Left and right among the season buttons change the season shown. */
     private void watchSeasonFocus() {
         getWindow().getDecorView().getViewTreeObserver().addOnGlobalFocusChangeListener(
                 new ViewTreeObserver.OnGlobalFocusChangeListener() {
                     @Override
                     public void onGlobalFocusChanged(View oldFocus, View newFocus) {
                         if (newFocus == null || newFocus.getParent() != seasons) return;
-                        int index = (Integer) newFocus.getTag();
-                        boolean fromChip = oldFocus != null && oldFocus.getParent() == seasons;
-                        if (fromChip) {
-                            selectSeason(index);
-                            return;
+                        if (oldFocus != null && oldFocus.getParent() == seasons) {
+                            selectSeason((Integer) newFocus.getTag());
                         }
-                        if (index == seasonIndex || seasonIndex < 0 || seasonIndex >= seasons.getChildCount()) return;
-                        final View shown = seasons.getChildAt(seasonIndex);
-                        seasons.post(new Runnable() {
-                            @Override
-                            public void run() {
-                                shown.requestFocus();
-                            }
-                        });
                     }
                 });
     }
@@ -506,11 +496,16 @@ public class DetailsActivity extends Activity implements CardsAdapter.Listener {
     private void selectSeason(int index) {
         if (index == seasonIndex || info == null || index >= info.seasons.size()) return;
         seasonIndex = index;
+        seasons.selected = index;
         for (int i = 0; i < seasons.getChildCount(); i++) {
             ((TextView) seasons.getChildAt(i)).setTextColor(
                     getColor(i == index ? R.color.accent : R.color.text_dim));
         }
-        episodesAdapter.set(info.seasons.get(index).episodes);
+        List<Item> list = info.seasons.get(index).episodes;
+        episodesAdapter.set(list);
+        // Open the season on the episode to continue, or on its first episode.
+        int at = current == null ? -1 : indexOf(list, current);
+        episodes.scrollToPosition(Math.max(0, at));
     }
 
     private final class EpisodesAdapter extends RecyclerView.Adapter<EpisodeHolder> {
@@ -529,6 +524,15 @@ public class DetailsActivity extends Activity implements CardsAdapter.Listener {
         @Override
         public EpisodeHolder onCreateViewHolder(ViewGroup parent, int viewType) {
             final EpisodeHolder h = new EpisodeHolder(getLayoutInflater().inflate(R.layout.episode, parent, false));
+            // From the first episode, up goes straight to the season shown.
+            h.itemView.setOnKeyListener(new View.OnKeyListener() {
+                @Override
+                public boolean onKey(View v, int keyCode, KeyEvent event) {
+                    if (keyCode != KeyEvent.KEYCODE_DPAD_UP || h.getBindingAdapterPosition() != 0) return false;
+                    if (event.getAction() == KeyEvent.ACTION_DOWN) seasons.focusShown();
+                    return true;
+                }
+            });
             h.itemView.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
