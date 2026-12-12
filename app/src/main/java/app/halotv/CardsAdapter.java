@@ -101,6 +101,7 @@ final class CardsAdapter extends RecyclerView.Adapter<CardsAdapter.Holder> {
             h.label.setText("");
             h.label.setVisibility(wide ? View.INVISIBLE : View.GONE);
             h.resume.setVisibility(View.GONE);
+            h.badge.setVisibility(View.GONE);
             return;
         }
 
@@ -121,6 +122,10 @@ final class CardsAdapter extends RecyclerView.Adapter<CardsAdapter.Holder> {
             h.label.setVisibility(View.GONE);
         }
 
+        String marks = wide ? "" : Titles.of(it).badge;
+        h.badge.setText(marks);
+        h.badge.setVisibility(marks.isEmpty() ? View.GONE : View.VISIBLE);
+
         if (it.duration > 0 && it.resumePos > 0) {
             h.resume.setVisibility(View.VISIBLE);
             h.resume.setProgress((int) (it.resumePos * 1000 / it.duration));
@@ -134,6 +139,7 @@ final class CardsAdapter extends RecyclerView.Adapter<CardsAdapter.Holder> {
         final ImageView image;
         final TextView fallback;
         final TextView label;
+        final TextView badge;
         final ProgressBar resume;
 
         Holder(View v) {
@@ -142,6 +148,7 @@ final class CardsAdapter extends RecyclerView.Adapter<CardsAdapter.Holder> {
             image = v.findViewById(R.id.image);
             fallback = v.findViewById(R.id.fallback);
             label = v.findViewById(R.id.label);
+            badge = v.findViewById(R.id.badge);
             resume = v.findViewById(R.id.resume);
             tile.setClipToOutline(true);
 

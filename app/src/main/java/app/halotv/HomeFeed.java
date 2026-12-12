@@ -16,7 +16,7 @@ import java.util.Random;
 /**
  * Shelves of the home screen that come from the whole catalogue: latest additions, best rated,
  * random picks. They are computed in the background and kept on the device, so the home screen
- * opens instantly the next time.
+ * opens instantly the next time. A title that exists in several versions shows once.
  */
 final class HomeFeed {
     static final String[] KEYS = {"recent_vod", "recent_series", "top_vod", "top_series", "discover"};
@@ -62,12 +62,12 @@ final class HomeFeed {
         List<Item> series = null;
         Exception failure = null;
         try {
-            films = Catalog.visible(Catalog.all(Item.VOD));
+            films = Catalog.visible(Catalog.fresh(Item.VOD));
         } catch (IOException e) {
             failure = e;
         }
         try {
-            series = Catalog.visible(Catalog.all(Item.SERIES));
+            series = Catalog.visible(Catalog.fresh(Item.SERIES));
         } catch (IOException e) {
             failure = e;
         }
@@ -107,8 +107,8 @@ final class HomeFeed {
         List<Item> out = new ArrayList<>();
         if (!dated) {
             // No dates from this server: lists are usually in order of arrival, so take the end.
-            for (int i = all.size() - 1; i >= 0 && out.size() < SIZE; i--) out.add(all.get(i));
-            return out;
+            for (int i = all.size() - 1; i >= 0 && out.size() < SIZE * 8; i--) out.add(all.get(i));
+            return Titles.unique(out, SIZE);
         }
         List<Item> sorted = new ArrayList<>(all);
         Collections.sort(sorted, new Comparator<Item>() {
@@ -117,8 +117,8 @@ final class HomeFeed {
                 return Long.compare(b.added, a.added);
             }
         });
-        for (int i = 0; i < sorted.size() && out.size() < SIZE; i++) out.add(sorted.get(i));
-        return out;
+        // The same title often arrives in several versions on the same day: show it once.
+        return Titles.unique(sorted, SIZE);
     }
 
     private static List<Item> best(List<Item> all) {
@@ -138,7 +138,7 @@ final class HomeFeed {
                 return byScore != 0 ? byScore : Long.compare(b.added, a.added);
             }
         });
-        return new ArrayList<>(rated.subList(0, Math.min(SIZE, rated.size())));
+        return Titles.unique(rated, SIZE);
     }
 
     private static List<Item> random(List<Item> all) {
@@ -147,7 +147,7 @@ final class HomeFeed {
             if (!it.icon.isEmpty()) withPicture.add(it);
         }
         Collections.shuffle(withPicture, new Random());
-        return new ArrayList<>(withPicture.subList(0, Math.min(SIZE, withPicture.size())));
+        return Titles.unique(withPicture, SIZE);
     }
 
     private static double rating(Item it) {

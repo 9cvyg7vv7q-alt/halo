@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Over the background picture of a film or series page: dark on the left where the text is,
+     and towards the bottom where the episodes are. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="0"
+                android:centerColor="#CC0A0B0F"
+                android:endColor="#4D0A0B0F"
+                android:startColor="#F20A0B0F" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="270"
+                android:centerColor="#800A0B0F"
+                android:endColor="#F20A0B0F"
+                android:startColor="#000A0B0F" />
+        </shape>
+    </item>
+</layer-list>

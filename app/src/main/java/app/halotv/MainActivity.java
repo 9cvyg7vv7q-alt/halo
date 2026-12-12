@@ -44,6 +44,7 @@ public class MainActivity extends Activity implements CardsAdapter.Listener, Row
 
     private RecyclerView rowsView;
     private RowsAdapter adapter;
+    private View hero;
     private TextView heroTitle;
     private TextView heroMeta;
     private TextView heroDesc;
@@ -73,6 +74,7 @@ public class MainActivity extends Activity implements CardsAdapter.Listener, Row
         }
         setContentView(R.layout.activity_main);
         rowsView = findViewById(R.id.rows);
+        hero = findViewById(R.id.hero);
         heroTitle = findViewById(R.id.hero_title);
         heroMeta = findViewById(R.id.hero_meta);
         heroDesc = findViewById(R.id.hero_desc);
@@ -109,6 +111,8 @@ public class MainActivity extends Activity implements CardsAdapter.Listener, Row
         if (start < TAB_HOME || start > TAB_LIST) start = TAB_HOME;
         select(start);
         tabs[start].requestFocus();
+        // Keeps the copy of the catalogue used by the search and by the versions up to date.
+        Catalog.warm();
     }
 
     @Override
@@ -188,7 +192,7 @@ public class MainActivity extends Activity implements CardsAdapter.Listener, Row
         App.async(new App.Job<List<Category>>() {
             @Override
             public List<Category> run() throws Exception {
-                return App.api().categories(type);
+                return Catalog.categories(type);
             }
         }, new App.Done<List<Category>>() {
             @Override
@@ -290,7 +294,7 @@ public class MainActivity extends Activity implements CardsAdapter.Listener, Row
     private void requestFeed() {
         if (feedLoading) return;
         feedLoading = true;
-        App.async(new App.Job<Map<String, List<Item>>>() {
+        App.asyncCatalog(new App.Job<Map<String, List<Item>>>() {
             @Override
             public Map<String, List<Item>> run() throws Exception {
                 return HomeFeed.refresh();
@@ -455,12 +459,18 @@ public class MainActivity extends Activity implements CardsAdapter.Listener, Row
             heroMeta.setText("");
             heroDesc.setText(HINT);
             Img.load(backdrop, null);
+            hero.animate().cancel();
+            hero.setAlpha(1f);
             return;
         }
         heroTitle.setText(it.title());
         heroMeta.setText(Ui.meta(it, null));
         heroDesc.setText(it.type == Item.EPISODE ? it.name : it.plot);
-        Img.load(backdrop, it.type == Item.LIVE ? null : it.backdrop);
+        Img.fade(backdrop, it.type == Item.LIVE ? null : it.backdrop);
+        // A short fade makes the change of title soft instead of abrupt.
+        hero.animate().cancel();
+        hero.setAlpha(0.35f);
+        hero.animate().alpha(1f).setDuration(160).start();
         // Wait until the focus settles before asking the server for more.
         if (it.type == Item.LIVE || it.type == Item.VOD) App.main().postDelayed(heroTask, 450);
     }
@@ -509,7 +519,7 @@ public class MainActivity extends Activity implements CardsAdapter.Listener, Row
     private void applyInfo(Item it, XtreamApi.Info info) {
         heroMeta.setText(Ui.meta(it, info));
         heroDesc.setText(info.plot);
-        if (!info.backdrop.isEmpty()) Img.load(backdrop, info.backdrop);
+        if (!info.backdrop.isEmpty()) Img.fade(backdrop, info.backdrop);
     }
 
     // ---- back key ------------------------------------------------------

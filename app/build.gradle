@@ -14,7 +14,7 @@ android {
         minSdk 23
         targetSdk 34
         versionCode buildNumber
-        versionName "1.1.${buildNumber}"
+        versionName "1.2.${buildNumber}"
 
         // Android TV boxes and sticks are ARM; leaving out the other processors keeps the APK small.
         ndk {

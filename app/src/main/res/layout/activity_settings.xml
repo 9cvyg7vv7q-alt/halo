@@ -55,6 +55,14 @@
             android:layout_marginBottom="10dp" />
 
         <TextView
+            android:id="@+id/reload"
+            style="@style/Btn"
+            android:layout_width="match_parent"
+            android:layout_marginEnd="0dp"
+            android:layout_marginBottom="10dp"
+            android:text="Mettre à jour le catalogue maintenant" />
+
+        <TextView
             android:id="@+id/history"
             style="@style/Btn"
             android:layout_width="match_parent"

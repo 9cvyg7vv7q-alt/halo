@@ -28,6 +28,7 @@ public class SettingsActivity extends Activity {
         format = findViewById(R.id.format);
         uhd = findViewById(R.id.uhd);
         audio = findViewById(R.id.audio);
+        TextView reload = findViewById(R.id.reload);
         TextView history = findViewById(R.id.history);
         TextView logout = findViewById(R.id.logout);
         TextView version = findViewById(R.id.version);
@@ -57,6 +58,16 @@ public class SettingsActivity extends Activity {
             public void onClick(View v) {
                 store.setSoftwareAudio(!store.softwareAudio());
                 showOptions();
+            }
+        });
+        reload.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                // Forgets the copy kept on the device; it is downloaded again in the background.
+                Catalog.clear();
+                store.clearFeed();
+                Catalog.warm();
+                Ui.toast(SettingsActivity.this, "Catalogue en cours de mise à jour");
             }
         });
         history.setOnClickListener(new View.OnClickListener() {

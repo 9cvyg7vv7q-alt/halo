@@ -37,6 +37,24 @@
             android:importantForAccessibility="no"
             android:scaleType="centerCrop" />
 
+        <!-- Version marks read from the name: 4K, VOSTFR… -->
+        <TextView
+            android:id="@+id/badge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|start"
+            android:layout_margin="5dp"
+            android:background="@drawable/badge_bg"
+            android:maxLines="1"
+            android:paddingStart="5dp"
+            android:paddingTop="1dp"
+            android:paddingEnd="5dp"
+            android:paddingBottom="1dp"
+            android:textColor="#FFFFFF"
+            android:textSize="9sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
         <ProgressBar
             android:id="@+id/resume"
             style="?android:attr/progressBarStyleHorizontal"

@@ -19,7 +19,7 @@
         android:visibility="gone">
 
         <LinearLayout
-            android:layout_width="620dp"
+            android:layout_width="540dp"
             android:layout_height="wrap_content"
             android:layout_gravity="top|start"
             android:layout_marginStart="44dp"
@@ -98,36 +98,63 @@
 
                 <TextView
                     android:id="@+id/btn_play"
-                    style="@style/Btn"
+                    style="@style/BtnSmall"
                     android:text="⏸  Pause" />
 
                 <TextView
                     android:id="@+id/btn_prev"
-                    style="@style/Btn"
-                    android:text="⏮  Épisode précédent" />
+                    style="@style/BtnSmall"
+                    android:text="⏮  Précédent" />
 
                 <TextView
                     android:id="@+id/btn_next"
-                    style="@style/Btn"
-                    android:text="Épisode suivant  ⏭" />
+                    style="@style/BtnSmall"
+                    android:text="Suivant  ⏭" />
 
                 <TextView
                     android:id="@+id/btn_audio"
-                    style="@style/Btn"
+                    style="@style/BtnSmall"
                     android:text="Audio" />
 
                 <TextView
                     android:id="@+id/btn_subs"
-                    style="@style/Btn"
+                    style="@style/BtnSmall"
                     android:text="Sous-titres" />
 
                 <TextView
                     android:id="@+id/btn_resize"
-                    style="@style/Btn"
-                    android:text="Image : ajustée" />
+                    style="@style/BtnSmall"
+                    android:text="Image" />
+
+                <TextView
+                    android:id="@+id/btn_sync"
+                    style="@style/BtnSmall"
+                    android:layout_marginEnd="0dp"
+                    android:text="Synchro" />
             </LinearLayout>
         </LinearLayout>
     </FrameLayout>
+
+    <!-- Announces the next episode shortly before the end -->
+    <TextView
+        android:id="@+id/next_card"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|end"
+        android:layout_margin="36dp"
+        android:background="@drawable/next_bg"
+        android:ellipsize="end"
+        android:focusable="false"
+        android:lineSpacingExtra="4dp"
+        android:maxWidth="330dp"
+        android:maxLines="3"
+        android:paddingStart="18dp"
+        android:paddingTop="12dp"
+        android:paddingEnd="18dp"
+        android:paddingBottom="12dp"
+        android:textColor="#FFFFFF"
+        android:textSize="15sp"
+        android:visibility="gone" />
 
     <!-- Channel name, messages and errors -->
     <TextView

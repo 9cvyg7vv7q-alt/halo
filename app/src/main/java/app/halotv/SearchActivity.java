@@ -10,14 +10,17 @@ import android.widget.TextView;
 
 import androidx.recyclerview.widget.RecyclerView;
 
-import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 
-/** Search across channels, films and series. The whole catalogue is downloaded on first use. */
+/**
+ * Search across channels, films and series, updated while typing.
+ * Xtream servers have no search of their own, so the app looks in its copy of the whole
+ * catalogue: Catalog keeps that copy on the device and renews it in the background.
+ */
 public class SearchActivity extends Activity implements CardsAdapter.Listener, RowsAdapter.Loader {
-    private static final int MAX_PER_KIND = 150;
+    private static final int MAX_PER_KIND = 120;
+    private static final long TYPING_PAUSE_MS = 250;
 
     private final Runnable task = new Runnable() {
         @Override
@@ -32,6 +35,7 @@ public class SearchActivity extends Activity implements CardsAdapter.Listener, R
     private RowsAdapter adapter;
     private List<Item> catalog;
     private boolean loading;
+    private int generation;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -58,7 +62,7 @@ public class SearchActivity extends Activity implements CardsAdapter.Listener, R
             @Override
             public void afterTextChanged(Editable s) {
                 App.main().removeCallbacks(task);
-                App.main().postDelayed(task, 700);
+                App.main().postDelayed(task, TYPING_PAUSE_MS);
             }
         });
         input.setOnEditorActionListener(new TextView.OnEditorActionListener() {
@@ -69,8 +73,10 @@ public class SearchActivity extends Activity implements CardsAdapter.Listener, R
                 return false;
             }
         });
-        status.setText("Tape au moins 2 lettres.");
         input.requestFocus();
+        // Get the catalogue ready while the user is still typing.
+        loadCatalog();
+        search();
     }
 
     @Override
@@ -79,25 +85,13 @@ public class SearchActivity extends Activity implements CardsAdapter.Listener, R
         super.onDestroy();
     }
 
-    private void search() {
-        if (isDestroyed()) return;
-        String query = normalize(input.getText().toString());
-        if (query.length() < 2) {
-            adapter.setRows(new ArrayList<Row>());
-            status.setText("Tape au moins 2 lettres.");
-            return;
-        }
-        if (catalog != null) {
-            filter(query);
-            return;
-        }
-        if (loading) return;
+    private void loadCatalog() {
+        if (loading || catalog != null) return;
         loading = true;
-        status.setText("Chargement du catalogue complet (une seule fois, cela peut prendre un moment)…");
-        App.async(new App.Job<List<Item>>() {
+        App.asyncCatalog(new App.Job<List<Item>>() {
             @Override
             public List<Item> run() throws Exception {
-                return loadCatalog();
+                return wholeCatalog();
             }
         }, new App.Done<List<Item>>() {
             @Override
@@ -105,7 +99,8 @@ public class SearchActivity extends Activity implements CardsAdapter.Listener, R
                 loading = false;
                 if (isDestroyed()) return;
                 if (error != null) {
-                    status.setText("Chargement impossible : " + Ui.msg(error) + ".");
+                    status.setText("Chargement du catalogue impossible : " + Ui.msg(error)
+                            + ". Modifie le texte pour réessayer.");
                     return;
                 }
                 catalog = all;
@@ -115,7 +110,7 @@ public class SearchActivity extends Activity implements CardsAdapter.Listener, R
     }
 
     /** Channels, films and series in one list, without the 4K titles when they are hidden. */
-    private static List<Item> loadCatalog() throws Exception {
+    private static List<Item> wholeCatalog() throws Exception {
         List<Item> all = new ArrayList<>();
         Exception last = null;
         int loaded = 0;
@@ -128,42 +123,82 @@ public class SearchActivity extends Activity implements CardsAdapter.Listener, R
             }
         }
         if (loaded == 0 && last != null) throw last;
-        for (Item it : all) {
-            if (it.norm == null) it.norm = normalize(it.name);
-        }
         return all;
     }
 
-    private void filter(String query) {
+    private void search() {
+        if (isDestroyed()) return;
+        final String query = Titles.plain(input.getText().toString());
+        final int gen = ++generation;
+        if (query.length() < 2) {
+            adapter.setRows(new ArrayList<Row>());
+            status.setText("Tape au moins 2 lettres : les résultats s'affichent au fur et à mesure."
+                    + (catalog == null ? "\nPréparation du catalogue… (plus long la toute première fois)" : ""));
+            return;
+        }
+        if (catalog == null) {
+            if (!loading) loadCatalog();
+            status.setText("Préparation du catalogue… (plus long la toute première fois)");
+            return;
+        }
+        final List<Item> source = catalog;
+        App.async(new App.Job<List<Row>>() {
+            @Override
+            public List<Row> run() {
+                return find(source, query, MAX_PER_KIND);
+            }
+        }, new App.Done<List<Row>>() {
+            @Override
+            public void done(List<Row> rows, Exception error) {
+                if (isDestroyed() || gen != generation || rows == null) return;
+                adapter.setRows(rows);
+                status.setText(rows.isEmpty() ? "Aucun résultat." : "");
+            }
+        });
+    }
+
+    /**
+     * The items whose name holds every word of the query, as one shelf per kind. Names that
+     * start with the query come first, then those where a word starts with it. Films and
+     * series that exist in several versions show once; their page offers the versions.
+     */
+    static List<Row> find(List<Item> catalog, String query, int max) {
         String[] words = query.split("\\s+");
-        List<Item> live = new ArrayList<>();
-        List<Item> films = new ArrayList<>();
-        List<Item> series = new ArrayList<>();
+        String wordStart = " " + query;
+        // [kind][rank]
+        @SuppressWarnings("unchecked")
+        List<Item>[][] hits = new List[3][3];
+        for (int kind = 0; kind < 3; kind++) {
+            for (int rank = 0; rank < 3; rank++) hits[kind][rank] = new ArrayList<>();
+        }
         for (Item it : catalog) {
-            if (it.norm == null) continue;
+            String norm = it.norm;
+            if (norm == null || it.type < Item.LIVE || it.type > Item.SERIES) continue;
             boolean match = true;
             for (String w : words) {
-                if (!it.norm.contains(w)) {
+                if (!norm.contains(w)) {
                     match = false;
                     break;
                 }
             }
             if (!match) continue;
-            List<Item> target = it.type == Item.LIVE ? live : it.type == Item.VOD ? films : series;
-            if (target.size() < MAX_PER_KIND) target.add(it);
+            int rank = norm.startsWith(query) ? 0 : norm.contains(wordStart) ? 1 : 2;
+            hits[it.type][rank].add(it);
         }
+        String[] titles = {"Chaînes", "Films", "Séries"};
+        int[] order = {Item.LIVE, Item.VOD, Item.SERIES};
         List<Row> rows = new ArrayList<>();
-        if (!live.isEmpty()) rows.add(Row.ready("Chaînes", Item.LIVE, live));
-        if (!films.isEmpty()) rows.add(Row.ready("Films", Item.VOD, films));
-        if (!series.isEmpty()) rows.add(Row.ready("Séries", Item.SERIES, series));
-        adapter.setRows(rows);
-        status.setText(rows.isEmpty() ? "Aucun résultat." : "");
-    }
-
-    /** Lower case without accents, so that "téléfoot" matches "TELEFOOT". */
-    private static String normalize(String s) {
-        String plain = Normalizer.normalize(s == null ? "" : s, Normalizer.Form.NFD).replaceAll("\\p{M}+", "");
-        return plain.toLowerCase(Locale.ROOT).trim();
+        for (int kind : order) {
+            List<Item> ranked = new ArrayList<>(hits[kind][0]);
+            ranked.addAll(hits[kind][1]);
+            ranked.addAll(hits[kind][2]);
+            if (ranked.isEmpty()) continue;
+            List<Item> shown = kind == Item.LIVE
+                    ? new ArrayList<>(ranked.subList(0, Math.min(max, ranked.size())))
+                    : Titles.unique(ranked, max);
+            rows.add(Row.ready(titles[kind], kind, shown));
+        }
+        return rows;
     }
 
     // ---- shelves -------------------------------------------------------

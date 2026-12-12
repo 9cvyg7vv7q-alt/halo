@@ -1,5 +1,8 @@
 package app.halotv;
 
+import android.text.SpannableString;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.RelativeSizeSpan;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -108,7 +111,16 @@ final class RowsAdapter extends RecyclerView.Adapter<RowsAdapter.Holder> {
 
         void show(Row r) {
             boolean filled = r.items != null && !r.items.isEmpty();
-            title.setText(filled ? r.title + "   ·   " + r.items.size() : r.title);
+            if (filled) {
+                // The number of titles, quieter than the name of the shelf.
+                SpannableString text = new SpannableString(r.title + "   " + r.items.size());
+                int from = r.title.length();
+                text.setSpan(new ForegroundColorSpan(0xFF7D8290), from, text.length(), 0);
+                text.setSpan(new RelativeSizeSpan(0.85f), from, text.length(), 0);
+                title.setText(text);
+            } else {
+                title.setText(r.title);
+            }
             boolean wide = filled ? r.items.get(0).type == Item.LIVE : r.type == Item.LIVE;
             int height = Ui.dp(list.getContext(), wide ? 146 : 180);
             ViewGroup.LayoutParams lp = list.getLayoutParams();

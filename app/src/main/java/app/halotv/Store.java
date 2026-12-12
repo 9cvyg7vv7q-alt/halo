@@ -93,6 +93,19 @@ final class Store {
         p.edit().putBoolean("swAudio", on).apply();
     }
 
+    /**
+     * How much later (positive) or earlier (negative) the sound is played, in milliseconds.
+     * Kept apart for the sound decoded by the device and for the sound decoded in software,
+     * because the two paths do not have the same delay.
+     */
+    int audioDelayMs(boolean software) {
+        return p.getInt(software ? "delaySw" : "delayHw", 0);
+    }
+
+    void setAudioDelayMs(boolean software, int ms) {
+        p.edit().putInt(software ? "delaySw" : "delayHw", ms).apply();
+    }
+
     // ---- favourites ----------------------------------------------------
 
     List<Item> favorites(int type) {
@@ -157,16 +170,20 @@ final class Store {
     }
 
     /**
-     * Remembers where to continue. A series keeps a single entry: its latest episode.
+     * Remembers where to continue. A series keeps a single entry, its latest episode, and so
+     * does a title that exists in several versions (4K, VF, VOSTFR…): the last one watched.
      * pos 0 with dur 0 means "next episode, not started yet".
      */
     void saveResume(Item item, long pos, long dur) {
+        Titles.Parsed title = Titles.of(item);
         JSONArray out = new JSONArray();
         try {
             JSONObject entry = new JSONObject();
             entry.put("k", item.key());
             entry.put("p", pos);
             entry.put("d", dur);
+            entry.put("g", title.key);
+            entry.put("gy", title.year);
             entry.put("i", item.toJson());
             out.put(entry);
         } catch (JSONException e) {
@@ -178,9 +195,38 @@ final class Store {
             JSONObject o = a.optJSONObject(i);
             if (o == null || item.key().equals(o.optString("k"))) continue;
             if (episode && item.seriesId.equals(seriesOf(o))) continue;
+            if (sameTitle(item.type, title, o)) continue;
             out.put(o);
         }
         p.edit().putString("resume", out.toString()).apply();
+    }
+
+    /**
+     * Where another version of the same title stopped: an episode for type EPISODE (the title
+     * is then the one of the series), a film for type VOD. Null when there is none.
+     */
+    Item resumeForTitle(int type, Titles.Parsed title) {
+        JSONArray a = array("resume");
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject o = a.optJSONObject(i);
+            if (o != null && sameTitle(type, title, o)) return resumeItem(o);
+        }
+        return null;
+    }
+
+    private static boolean sameTitle(int type, Titles.Parsed title, JSONObject entry) {
+        JSONObject raw = entry.optJSONObject("i");
+        if (raw == null || raw.optInt("t", Item.VOD) != type) return false;
+        Titles.Parsed other;
+        if (entry.has("g")) {
+            other = new Titles.Parsed();
+            other.key = entry.optString("g", "");
+            other.year = entry.optString("gy", "");
+        } else {
+            // Entry saved by an older version of the app.
+            other = Titles.parse(raw.optString(type == Item.EPISODE ? "sn" : "n", ""));
+        }
+        return title.matches(other);
     }
 
     void clearResume(Item item) {
@@ -242,7 +288,18 @@ final class Store {
     void markSeen(Item item) {
         Set<String> seen = seenKeys();
         if (seen.size() > MAX_SEEN) seen.clear();
-        if (seen.add(item.key())) p.edit().putStringSet("seen", seen).apply();
+        boolean changed = seen.add(item.key());
+        // Also by title, season and number: the tick then shows in every version of the series.
+        if (item.type == Item.EPISODE && seen.add(episodeKey(item))) changed = true;
+        if (changed) p.edit().putStringSet("seen", seen).apply();
+    }
+
+    static String episodeKey(Item episode) {
+        return "e:" + Titles.of(episode).key + ":" + episode.season + ":" + episode.episode;
+    }
+
+    static boolean isSeen(Set<String> seen, Item item) {
+        return seen.contains(item.key()) || (item.type == Item.EPISODE && seen.contains(episodeKey(item)));
     }
 
     // ---- recently watched channels -------------------------------------
@@ -274,16 +331,18 @@ final class Store {
 
     // ---- home shelves computed from the catalogue ----------------------
 
+    // The keys end in 2: shelves stored by older versions of the app (with the same title
+    // repeated for each of its versions) are left unread.
     String feed() {
-        return cache.getString("feed", "");
+        return cache.getString("feed2", "");
     }
 
     long feedTime() {
-        return cache.getLong("feedTime", 0);
+        return cache.getLong("feedTime2", 0);
     }
 
     void saveFeed(String json) {
-        cache.edit().putString("feed", json).putLong("feedTime", System.currentTimeMillis()).apply();
+        cache.edit().putString("feed2", json).putLong("feedTime2", System.currentTimeMillis()).apply();
     }
 
     void clearFeed() {

@@ -34,6 +34,8 @@ final class Item {
     long duration;
     /** Lower-case, accent-free name used by the search. */
     String norm;
+    /** The name taken apart (title, version marks); filled on first use by Titles.of. */
+    Titles.Parsed parsed;
 
     String key() {
         return type + ":" + id;

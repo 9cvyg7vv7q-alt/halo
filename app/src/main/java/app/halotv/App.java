@@ -4,6 +4,7 @@ import android.app.Application;
 import android.os.Handler;
 import android.os.Looper;
 
+import java.io.File;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -26,6 +27,8 @@ public class App extends Application {
     static int playlistIndex;
 
     private final ExecutorService io = Executors.newFixedThreadPool(4);
+    /** For the jobs that may wait a long time for the whole catalogue, so they never hold up the rest. */
+    private final ExecutorService slow = Executors.newFixedThreadPool(2);
     private final Handler main = new Handler(Looper.getMainLooper());
     private Store store;
     private XtreamApi api;
@@ -56,13 +59,27 @@ public class App extends Application {
         Catalog.clear();
     }
 
+    /** Private folder of the app on the device. */
+    static File dir() {
+        return self == null ? null : self.getFilesDir();
+    }
+
     static Handler main() {
         return self.main;
     }
 
     /** Runs the job on a background thread, then hands the result to the main thread. */
-    static <T> void async(final Job<T> job, final Done<T> done) {
-        self.io.execute(new Runnable() {
+    static <T> void async(Job<T> job, Done<T> done) {
+        run(self.io, job, done);
+    }
+
+    /** Same, for a job that reads the whole catalogue (Catalog.all or Catalog.fresh). */
+    static <T> void asyncCatalog(Job<T> job, Done<T> done) {
+        run(self.slow, job, done);
+    }
+
+    private static <T> void run(ExecutorService pool, final Job<T> job, final Done<T> done) {
+        pool.execute(new Runnable() {
             @Override
             public void run() {
                 T value = null;

@@ -2,6 +2,7 @@ package app.halotv;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Context;
 import android.content.DialogInterface;
 import android.os.Bundle;
 import android.os.Handler;
@@ -24,6 +25,9 @@ import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.analytics.AnalyticsListener;
+import androidx.media3.exoplayer.audio.AudioSink;
+import androidx.media3.exoplayer.audio.ForwardingAudioSink;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector;
 import androidx.media3.ui.AspectRatioFrameLayout;
@@ -37,10 +41,36 @@ import java.util.Locale;
  * Full-screen player.
  * Live TV: up/down change channel, OK shows the channel and the current programme.
  * Films and episodes: any key brings the controls back; OK pauses, left/right move in the
- * film, and the buttons give the next episode, the audio track, the subtitles and the picture size.
+ * film, and the buttons give the next episode, the audio track, the subtitles, the picture
+ * size and the sound/picture synchronisation. At the end of an episode a card announces the
+ * next one, which then starts by itself.
  */
 public class PlayerActivity extends Activity {
     private static final long HIDE_AFTER_MS = 5000;
+    /** The next episode is announced this long before the end. */
+    private static final long NEXT_CARD_MS = 25000;
+    private static final int SYNC_STEP_MS = 25;
+    private static final int SYNC_MAX_MS = 1500;
+
+    /**
+     * Moves the sound earlier or later. The picture follows the clock given by the sound
+     * output; shifting what that clock says shifts the picture against the sound, which is
+     * heard as the sound moving the other way.
+     */
+    private static final class SyncSink extends ForwardingAudioSink {
+        volatile long delayUs;
+
+        SyncSink(AudioSink sink) {
+            super(sink);
+        }
+
+        @Override
+        public long getCurrentPositionUs(boolean sourceEnded) {
+            long position = super.getCurrentPositionUs(sourceEnded);
+            return position == CURRENT_POSITION_NOT_SET ? position : position + delayUs;
+        }
+    }
+
     private static final int[] RESIZE_MODES = {AspectRatioFrameLayout.RESIZE_MODE_FIT,
             AspectRatioFrameLayout.RESIZE_MODE_ZOOM, AspectRatioFrameLayout.RESIZE_MODE_FILL};
     private static final String[] RESIZE_NAMES = {"Image : ajustée", "Image : zoom", "Image : étirée"};
@@ -78,6 +108,13 @@ public class PlayerActivity extends Activity {
             pendingSeek = -1;
         }
     };
+    private final Runnable watchEnd = new Runnable() {
+        @Override
+        public void run() {
+            updateNextCard();
+            handler.postDelayed(this, 1000);
+        }
+    };
 
     private PlayerView view;
     private TextView overlay;
@@ -91,7 +128,10 @@ public class PlayerActivity extends Activity {
     private TextView btnPrev;
     private TextView btnNext;
     private TextView btnResize;
+    private TextView btnSync;
+    private TextView nextCard;
     private ExoPlayer player;
+    private SyncSink sink;
 
     private List<Item> list;
     private int index;
@@ -107,6 +147,12 @@ public class PlayerActivity extends Activity {
     private int resizeIndex;
     /** Where the user is heading while holding left/right; -1 when not seeking. */
     private long pendingSeek = -1;
+    /** True while left/right set the sound/picture synchronisation. */
+    private boolean syncMode;
+    /** True when the sound is decoded by the bundled FFmpeg decoder rather than by the device. */
+    private boolean softwareSound;
+    /** The user sent the "next episode" card away for this episode. */
+    private boolean nextDismissed;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -131,6 +177,8 @@ public class PlayerActivity extends Activity {
         btnPrev = findViewById(R.id.btn_prev);
         btnNext = findViewById(R.id.btn_next);
         btnResize = findViewById(R.id.btn_resize);
+        btnSync = findViewById(R.id.btn_sync);
+        nextCard = findViewById(R.id.next_card);
 
         // The app draws its own controls: the stock ones are switched off.
         view.setUseController(false);
@@ -143,6 +191,7 @@ public class PlayerActivity extends Activity {
             public void onClick(View v) {
                 if (player == null || item == null || failed) return;
                 if (item.type == Item.LIVE) announce();
+                else if (syncMode) leaveSync();
                 else if (controls.getVisibility() == View.VISIBLE) hideControlsNow();
                 else showControls(btnPlay);
             }
@@ -182,7 +231,19 @@ public class PlayerActivity extends Activity {
             public void onClick(View v) {
                 resizeIndex = (resizeIndex + 1) % RESIZE_MODES.length;
                 view.setResizeMode(RESIZE_MODES[resizeIndex]);
-                btnResize.setText(RESIZE_NAMES[resizeIndex]);
+                show(RESIZE_NAMES[resizeIndex], 1800);
+            }
+        });
+        btnSync.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                enterSync();
+            }
+        });
+        nextCard.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                jump(1);
             }
         });
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -233,10 +294,23 @@ public class PlayerActivity extends Activity {
                 .setExceedRendererCapabilitiesIfNecessary(true)
                 .setPreferredAudioLanguage(Locale.getDefault().getLanguage()));
 
+        // The sound output is wrapped so that its timing against the picture can be adjusted.
+        DefaultRenderersFactory renderers = new DefaultRenderersFactory(this) {
+            @Override
+            protected AudioSink buildAudioSink(Context context, boolean enableFloatOutput,
+                    boolean enableAudioTrackPlaybackParams) {
+                AudioSink output = super.buildAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams);
+                if (output == null) return null;
+                sink = new SyncSink(output);
+                return sink;
+            }
+        };
+        renderers.setExtensionRendererMode(audioMode).setEnableDecoderFallback(true);
+        sink = null;
+        softwareSound = false;
+
         player = new ExoPlayer.Builder(this)
-                .setRenderersFactory(new DefaultRenderersFactory(this)
-                        .setExtensionRendererMode(audioMode)
-                        .setEnableDecoderFallback(true))
+                .setRenderersFactory(renderers)
                 .setTrackSelector(selector)
                 .setMediaSourceFactory(new DefaultMediaSourceFactory(new DefaultDataSource.Factory(this, http)))
                 .build();
@@ -266,6 +340,17 @@ public class PlayerActivity extends Activity {
                 onError(error);
             }
         });
+        player.addAnalyticsListener(new AnalyticsListener() {
+            @Override
+            public void onAudioDecoderInitialized(EventTime eventTime, String decoderName,
+                    long initializedTimestampMs, long initializationDurationMs) {
+                // The two ways of decoding do not have the same delay: each keeps its own setting.
+                softwareSound = decoderName != null && decoderName.startsWith("ffmpeg");
+                applyDelay();
+                if (syncMode) showSync();
+            }
+        });
+        applyDelay();
         view.setPlayer(player);
         view.setResizeMode(RESIZE_MODES[resizeIndex]);
         playCurrent(resume);
@@ -318,8 +403,12 @@ public class PlayerActivity extends Activity {
             view.setPlayer(null);
             player.release();
             player = null;
+            sink = null;
         }
+        syncMode = false;
         if (controls != null) controls.setVisibility(View.GONE);
+        if (nextCard != null) nextCard.setVisibility(View.GONE);
+        if (overlay != null) overlay.setVisibility(View.GONE);
         // Coming back to the app later continues where it stopped.
         resume = true;
     }
@@ -331,8 +420,13 @@ public class PlayerActivity extends Activity {
         failed = false;
         liveRecorded = false;
         pendingSeek = -1;
+        syncMode = false;
+        nextDismissed = false;
+        nextCard.setVisibility(View.GONE);
         handler.removeCallbacks(applySeek);
+        handler.removeCallbacks(watchEnd);
         boolean live = item.type == Item.LIVE;
+        if (item.type == Item.EPISODE) handler.postDelayed(watchEnd, 1000);
 
         MediaItem.Builder media = new MediaItem.Builder().setUri(App.api().streamUrl(item, liveFormat));
         if (live && "m3u8".equals(liveFormat)) media.setMimeType(MimeTypes.APPLICATION_M3U8);
@@ -383,6 +477,14 @@ public class PlayerActivity extends Activity {
     }
 
     private void onError(PlaybackException error) {
+        if (item.type != Item.LIVE && player != null) {
+            // Many servers close the connection a little before the true end of the file.
+            long dur = player.getDuration();
+            if (dur > 0 && player.getCurrentPosition() > dur - 20000) {
+                onEnded();
+                return;
+            }
+        }
         if (item.type == Item.LIVE) {
             if (!triedOtherFormat) {
                 triedOtherFormat = true;
@@ -397,6 +499,8 @@ public class PlayerActivity extends Activity {
         }
         saveProgress();
         failed = true;
+        syncMode = false;
+        nextCard.setVisibility(View.GONE);
         hideControlsNow();
         show("Lecture impossible : " + reason(error) + ".\nOK : réessayer   •   Retour : quitter", 0);
     }
@@ -457,6 +561,65 @@ public class PlayerActivity extends Activity {
         saveProgress();
         index = target;
         playCurrent(false);
+    }
+
+    /** Shortly before the end of an episode, announces the next one; it then starts by itself. */
+    private void updateNextCard() {
+        boolean show = false;
+        if (player != null && item != null && item.type == Item.EPISODE && !failed && !syncMode
+                && !nextDismissed && index + 1 < list.size()) {
+            long dur = player.getDuration();
+            long left = dur - player.getCurrentPosition();
+            if (dur > 2 * NEXT_CARD_MS && left <= NEXT_CARD_MS) {
+                Item next = list.get(index + 1);
+                StringBuilder sb = new StringBuilder("Épisode suivant");
+                if (player.isPlaying()) sb.append(" dans ").append(Math.max(1, (left + 999) / 1000)).append(" s");
+                sb.append("\nS").append(next.season).append(" E").append(next.episode);
+                if (!next.name.isEmpty()) sb.append("   •   ").append(next.name);
+                sb.append("\nOK : lancer maintenant   •   Retour : masquer");
+                nextCard.setText(sb.toString());
+                show = true;
+            }
+        }
+        nextCard.setVisibility(show ? View.VISIBLE : View.GONE);
+    }
+
+    // ---- sound / picture synchronisation -------------------------------
+
+    private void applyDelay() {
+        if (sink != null) sink.delayUs = App.store().audioDelayMs(softwareSound) * 1000L;
+    }
+
+    private void enterSync() {
+        if (player == null || failed) return;
+        syncMode = true;
+        hideControlsNow();
+        nextCard.setVisibility(View.GONE);
+        showSync();
+    }
+
+    private void leaveSync() {
+        syncMode = false;
+        overlay.setVisibility(View.GONE);
+        showControls(btnSync);
+    }
+
+    private void showSync() {
+        int delay = App.store().audioDelayMs(softwareSound);
+        String state = delay == 0 ? "aucun décalage"
+                : delay > 0 ? "son retardé de " + delay + " ms" : "son avancé de " + (-delay) + " ms";
+        show("Synchro du son : " + state
+                + "\n◀  le son arrive trop tard   •   ▶  le son arrive trop tôt"
+                + "\nOK : terminé", 0);
+    }
+
+    private void nudgeSync(int direction) {
+        boolean software = softwareSound;
+        int delay = App.store().audioDelayMs(software) + direction * SYNC_STEP_MS;
+        delay = Math.max(-SYNC_MAX_MS, Math.min(SYNC_MAX_MS, delay));
+        App.store().setAudioDelayMs(software, delay);
+        applyDelay();
+        showSync();
     }
 
     /**
@@ -736,7 +899,36 @@ public class PlayerActivity extends Activity {
             return super.dispatchKeyEvent(event);
         }
 
-        // Films and episodes. Keys of a full media remote first.
+        // Films and episodes.
+        boolean back = key == KeyEvent.KEYCODE_BACK || key == KeyEvent.KEYCODE_ESCAPE;
+        if (syncMode) {
+            // Left and right move the sound, OK or Back ends the setting. Other keys
+            // (volume…) keep their usual effect.
+            if (key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                if (down) nudgeSync(key == KeyEvent.KEYCODE_DPAD_RIGHT ? 1 : -1);
+                return true;
+            }
+            if (ok || back) {
+                if (!down) leaveSync();
+                return true;
+            }
+            if (key == KeyEvent.KEYCODE_DPAD_UP || key == KeyEvent.KEYCODE_DPAD_DOWN) return true;
+            return super.dispatchKeyEvent(event);
+        }
+        boolean cardOnly = nextCard.getVisibility() == View.VISIBLE && controls.getVisibility() != View.VISIBLE;
+        if (cardOnly && ok) {
+            if (first) jump(1);
+            return true;
+        }
+        if (cardOnly && back) {
+            if (!down) {
+                nextDismissed = true;
+                nextCard.setVisibility(View.GONE);
+            }
+            return true;
+        }
+
+        // Keys of a full media remote first.
         switch (key) {
             case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
             case KeyEvent.KEYCODE_MEDIA_PLAY:
@@ -793,7 +985,7 @@ public class PlayerActivity extends Activity {
 
         // Controls on screen: the focus moves between the bar and the buttons.
         if (down) scheduleHide();
-        if (key == KeyEvent.KEYCODE_BACK) {
+        if (back) {
             if (!down) hideControlsNow();
             return true;
         }
