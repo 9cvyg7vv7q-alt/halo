@@ -64,11 +64,14 @@ final class CardsAdapter extends RecyclerView.Adapter<CardsAdapter.Holder> {
     @Override
     public Holder onCreateViewHolder(ViewGroup parent, int viewType) {
         View v = LayoutInflater.from(parent.getContext()).inflate(R.layout.card, parent, false);
-        return new Holder(v);
+        Holder h = new Holder(v);
+        h.owner = this;
+        return h;
     }
 
     @Override
     public void onBindViewHolder(Holder h, int position) {
+        h.owner = this;
         Context c = h.itemView.getContext();
         Item it = itemAt(position);
         boolean wide = it != null ? it.type == Item.LIVE : row.type == Item.LIVE;
@@ -134,13 +137,37 @@ final class CardsAdapter extends RecyclerView.Adapter<CardsAdapter.Holder> {
         }
     }
 
-    final class Holder extends RecyclerView.ViewHolder {
+    /** Gives the focus to the card at this position, scrolling it into view when needed. */
+    void focusAt(final int position) {
+        final RecyclerView rv = list;
+        if (rv == null) return;
+        RecyclerView.ViewHolder vh = rv.findViewHolderForAdapterPosition(position);
+        if (vh != null) {
+            vh.itemView.requestFocus();
+            return;
+        }
+        rv.scrollToPosition(position);
+        rv.post(new Runnable() {
+            @Override
+            public void run() {
+                RecyclerView.ViewHolder later = rv.findViewHolderForAdapterPosition(position);
+                if (later != null) later.itemView.requestFocus();
+            }
+        });
+    }
+
+    /**
+     * Cards move from one shelf to another through the shared pool of views, so a card must
+     * never keep the shelf that created it: "owner" is set again at each binding.
+     */
+    static final class Holder extends RecyclerView.ViewHolder {
         final View tile;
         final ImageView image;
         final TextView fallback;
         final TextView label;
         final TextView badge;
         final ProgressBar resume;
+        CardsAdapter owner;
 
         Holder(View v) {
             super(v);
@@ -156,34 +183,44 @@ final class CardsAdapter extends RecyclerView.Adapter<CardsAdapter.Holder> {
                 @Override
                 public void onFocusChange(View view, boolean hasFocus) {
                     Ui.focusScale(view, hasFocus);
-                    if (!hasFocus || row == null) return;
+                    CardsAdapter a = owner;
+                    if (!hasFocus || a == null || a.row == null) return;
                     int p = getBindingAdapterPosition();
-                    if (p != RecyclerView.NO_POSITION) listener.onCardFocus(row, itemAt(p), p, list);
+                    if (p != RecyclerView.NO_POSITION) a.listener.onCardFocus(a.row, a.itemAt(p), p, a.list);
                 }
             });
             v.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View view) {
+                    CardsAdapter a = owner;
                     int p = getBindingAdapterPosition();
-                    if (p != RecyclerView.NO_POSITION && row != null) listener.onCardClick(row, itemAt(p), p);
+                    if (a != null && a.row != null && p != RecyclerView.NO_POSITION) {
+                        a.listener.onCardClick(a.row, a.itemAt(p), p);
+                    }
                 }
             });
             v.setOnLongClickListener(new View.OnLongClickListener() {
                 @Override
                 public boolean onLongClick(View view) {
-                    Item it = itemAt(getBindingAdapterPosition());
-                    return it != null && listener.onCardLongClick(row, it);
+                    CardsAdapter a = owner;
+                    if (a == null) return false;
+                    Item it = a.itemAt(getBindingAdapterPosition());
+                    return it != null && a.listener.onCardLongClick(a.row, it);
                 }
             });
-            // Stop at both ends of the shelf instead of jumping to another shelf.
+            // Left and right stay inside the shelf: one card at a time, and nothing past either end,
+            // even when the key is held down and the next card is not on screen yet.
             v.setOnKeyListener(new View.OnKeyListener() {
                 @Override
                 public boolean onKey(View view, int keyCode, KeyEvent event) {
-                    if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
+                    if (keyCode != KeyEvent.KEYCODE_DPAD_LEFT && keyCode != KeyEvent.KEYCODE_DPAD_RIGHT) return false;
+                    if (event.getAction() != KeyEvent.ACTION_DOWN) return true;
+                    CardsAdapter a = owner;
                     int p = getBindingAdapterPosition();
-                    if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) return p <= 0;
-                    if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) return p >= getItemCount() - 1;
-                    return false;
+                    if (a == null || p == RecyclerView.NO_POSITION) return true;
+                    int target = p + (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT ? 1 : -1);
+                    if (target >= 0 && target < a.getItemCount()) a.focusAt(target);
+                    return true;
                 }
             });
         }

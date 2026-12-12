@@ -9,6 +9,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -136,6 +137,7 @@ public class DetailsActivity extends Activity implements CardsAdapter.Listener {
         });
 
         if (series) {
+            watchSeasonFocus();
             // A smaller poster leaves room for the episodes.
             ViewGroup.LayoutParams lp = poster.getLayoutParams();
             lp.width = Ui.dp(this, 110);
@@ -467,15 +469,38 @@ public class DetailsActivity extends Activity implements CardsAdapter.Listener {
                     selectSeason(index);
                 }
             });
-            chip.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-                @Override
-                public void onFocusChange(View v, boolean hasFocus) {
-                    if (hasFocus) selectSeason(index);
-                }
-            });
+            chip.setTag(index);
             seasons.addView(chip);
         }
         selectSeason(start);
+    }
+
+    /**
+     * Coming down from the buttons or up from the episodes, the focus lands on the season
+     * already shown, whatever chip is closest. Left and right among the chips change season.
+     */
+    private void watchSeasonFocus() {
+        getWindow().getDecorView().getViewTreeObserver().addOnGlobalFocusChangeListener(
+                new ViewTreeObserver.OnGlobalFocusChangeListener() {
+                    @Override
+                    public void onGlobalFocusChanged(View oldFocus, View newFocus) {
+                        if (newFocus == null || newFocus.getParent() != seasons) return;
+                        int index = (Integer) newFocus.getTag();
+                        boolean fromChip = oldFocus != null && oldFocus.getParent() == seasons;
+                        if (fromChip) {
+                            selectSeason(index);
+                            return;
+                        }
+                        if (index == seasonIndex || seasonIndex < 0 || seasonIndex >= seasons.getChildCount()) return;
+                        final View shown = seasons.getChildAt(seasonIndex);
+                        seasons.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                shown.requestFocus();
+                            }
+                        });
+                    }
+                });
     }
 
     private void selectSeason(int index) {
